@@ -9,7 +9,7 @@ import type { LiveController } from '../../hooks/useLiveCapture'
 import { useAppStore } from '../../providers'
 import type { LiveSessionState } from '../../store/app-store'
 import { LevelMeter } from './LevelMeter'
-import { MicSelect } from './LiveFields'
+import { MicInUse, MicSelect } from './LiveFields'
 import { SystemAudioWarning } from './MonitorVolume'
 
 const LAG_WARN_S = 3
@@ -89,6 +89,7 @@ function Header({
         {controller.tracks.map((track) => (
           <LevelMeter key={track} label={t(NAME_KEY[track])} level={controller.levels[track]} />
         ))}
+        <MicInUse label={controller.micLabel} />
       </div>
       {session.state === 'paused' ? (
         <Button
@@ -166,6 +167,11 @@ export function LiveSession({ controller }: { controller: LiveController }) {
       <main ref={list} className="min-h-0 flex-1 overflow-auto p-6">
         <div className="mx-auto flex max-w-3xl flex-col gap-4">
           {controller.deviceLost && <DeviceLost controller={controller} />}
+          {controller.fallback && !controller.deviceLost && (
+            <p role="status" className="rounded-lg bg-surface-2 px-3 py-2 text-sm">
+              {t(controller.fallback === 'mic' ? 'live.fallbackMic' : 'live.fallbackSystem')}
+            </p>
+          )}
           {controller.tracks.includes('outros') && (
             <SystemAudioWarning level={controller.levels.outros} />
           )}

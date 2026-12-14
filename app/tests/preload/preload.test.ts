@@ -85,9 +85,9 @@ describe('preload', () => {
       [() => api.mcpTest(), IPC.mcpTest, undefined],
       [() => api.mcpActivity(), IPC.mcpActivity, undefined],
       [
-        () => api.background.report({ kind: 'deviceLost' }),
+        () => api.background.report({ kind: 'deviceLost', continued: null }),
         IPC.backgroundReport,
-        { kind: 'deviceLost' }
+        { kind: 'deviceLost', continued: null }
       ],
       [() => api.background.shortcutStatus(), IPC.backgroundShortcutStatus, undefined],
       [() => api.background.suspendShortcut(true), IPC.backgroundSuspendShortcut, true]

@@ -6,7 +6,8 @@ import type {
   LiveMedia
 } from '../../src/renderer/src/live/capture'
 import type { InputDevice } from '../../src/renderer/src/live/devices'
-import type { Track } from '../../src/shared/settings'
+import { AppError } from '../../src/shared/errors'
+import { TRACKS, type Track } from '../../src/shared/settings'
 
 export class FakeCapture implements Capture {
   stopped = false
@@ -14,7 +15,9 @@ export class FakeCapture implements Capture {
 
   constructor(
     readonly options: CaptureOptions,
-    readonly tracks: Track[]
+    readonly tracks: Track[],
+    readonly micLabel: string | null = null,
+    readonly micGroupId: string | null = null
   ) {}
 
   onEvent(callback: (event: CaptureEvent) => void): () => void {
@@ -49,19 +52,43 @@ export class FakeLiveMedia implements LiveMedia {
   failure: unknown = null
   /** false: o áudio do sistema foi pedido mas não veio (loopback recusado, sem monitor). */
   systemWorks = true
+  /** false: nenhum microfone abre (o único foi desconectado). */
+  micWorks = true
+  /** Nome e aparelho do microfone que a próxima captura abre. */
+  micLabel = 'Fone (WH-1000XM4)'
+  micGroupId: string | null = 'g-fone'
+  private readonly deviceListeners = new Set<() => void>()
 
   start = vi.fn((options: CaptureOptions): Promise<Capture> => {
     if (this.failure) return Promise.reject(this.failure)
-    const tracks: Track[] =
-      options.systemAudio && options.support !== 'unavailable' && this.systemWorks
-        ? ['voce', 'outros']
-        : ['voce']
-    const capture = new FakeCapture(options, tracks)
+    const mic = !options.withoutMic
+    if (mic && !this.micWorks) {
+      return Promise.reject(new DOMException('sem microfone', 'NotFoundError'))
+    }
+    const system = options.systemAudio && options.support !== 'unavailable' && this.systemWorks
+    const tracks = TRACKS.filter((track) => (track === 'voce' ? mic : system))
+    if (tracks.length === 0) return Promise.reject(new AppError('NO_AUDIO', 'sem áudio'))
+    const capture = mic
+      ? new FakeCapture(options, tracks, this.micLabel, this.micGroupId)
+      : new FakeCapture(options, tracks)
     this.captures.push(capture)
     return Promise.resolve(capture)
   })
 
   devices = vi.fn(() => Promise.resolve(this.inputs))
+
+  onDeviceChange = vi.fn((callback: () => void) => {
+    this.deviceListeners.add(callback)
+    return () => {
+      this.deviceListeners.delete(callback)
+    }
+  })
+
+  /** Aparelho conectou ou saiu: troca a lista e avisa como o navegador avisaria. */
+  changeDevices(inputs: InputDevice[]): void {
+    this.inputs = inputs
+    for (const listener of this.deviceListeners) listener()
+  }
 
   get last(): FakeCapture {
     const capture = this.captures.at(-1)

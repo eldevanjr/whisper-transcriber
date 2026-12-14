@@ -17,7 +17,7 @@ describe('CSP', () => {
     expect(CSP).toContain("object-src 'none'")
   })
 
-  it('applyCsp injeta o cabeçalho em todas as respostas', () => {
+  function headerFor(dev?: boolean): unknown {
     let listener:
       | ((d: { responseHeaders?: Record<string, string[]> }, cb: (r: unknown) => void) => void)
       | undefined
@@ -28,12 +28,24 @@ describe('CSP', () => {
         }
       }
     } as unknown as Pick<Session, 'webRequest'>
-    applyCsp(session)
+    applyCsp(session, dev)
     const callback = vi.fn()
     listener!({ responseHeaders: { 'X-Outro': ['1'] } }, callback)
-    expect(callback).toHaveBeenCalledWith({
+    return callback.mock.calls[0]![0]
+  }
+
+  it('applyCsp injeta o cabeçalho em todas as respostas', () => {
+    expect(headerFor()).toEqual({
       responseHeaders: { 'X-Outro': ['1'], 'Content-Security-Policy': [CSP] }
     })
+  })
+
+  it('em dev o cabeçalho libera o script inline do React Refresh; o resto não muda', () => {
+    const [csp] = (headerFor(true) as { responseHeaders: Record<string, string[]> })
+      .responseHeaders['Content-Security-Policy']!
+    expect(csp).toContain("script-src 'self' 'unsafe-inline';")
+    expect(csp).not.toContain('unsafe-eval')
+    expect(csp).toContain("object-src 'none'")
   })
 })
 

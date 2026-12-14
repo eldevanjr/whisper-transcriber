@@ -8,8 +8,15 @@ import {
 
 class FakeTrack extends EventTarget {
   stopped = false
-  constructor(readonly kind: 'audio' | 'video') {
+  constructor(
+    readonly kind: 'audio' | 'video',
+    readonly label = '',
+    readonly groupId = ''
+  ) {
     super()
+  }
+  getSettings(): { groupId: string } {
+    return { groupId: this.groupId }
   }
   stop(): void {
     this.stopped = true
@@ -186,7 +193,7 @@ describe('startCapture', () => {
 
   it('outra falha do microfone é repassada e fecha o contexto', async () => {
     const { deps, context, getUserMedia } = setup()
-    getUserMedia.mockRejectedValueOnce(new DOMException('x', 'NotFoundError'))
+    getUserMedia.mockRejectedValueOnce(new DOMException('x', 'NotReadableError'))
     await expect(
       startCapture({ micDeviceId: 'x', systemAudio: false, support: 'loopback' }, deps)
     ).rejects.toThrow('x')
@@ -201,6 +208,80 @@ describe('startCapture', () => {
       startCapture({ micDeviceId: null, systemAudio: true, support: 'monitor' }, deps)
     ).rejects.toThrow('monitor sumiu')
     expect(mic.tracks[0]!.stopped).toBe(true)
+    expect(context.closed).toBe(true)
+  })
+
+  it.each(['OverconstrainedError', 'NotFoundError'])(
+    'microfone salvo desconectado (%s): abre o padrão do sistema',
+    async (name) => {
+      const { deps, getUserMedia } = setup()
+      getUserMedia.mockRejectedValueOnce(Object.assign(new Error(''), { name }))
+      const capture = await startCapture(
+        { micDeviceId: 'fone', systemAudio: false, support: 'monitor' },
+        deps
+      )
+      expect(capture.tracks).toEqual(['voce'])
+      expect(getUserMedia.mock.calls[0]![0]).toMatchObject({
+        audio: { deviceId: { exact: 'fone' } }
+      })
+      expect(getUserMedia.mock.calls[1]![0]).toMatchObject({ audio: { deviceId: undefined } })
+    }
+  )
+
+  it('sem microfone nenhum no padrão: o erro sobe (não tenta de novo)', async () => {
+    const { deps, getUserMedia } = setup()
+    getUserMedia.mockRejectedValueOnce(new DOMException('x', 'NotFoundError'))
+    await expect(
+      startCapture({ micDeviceId: null, systemAudio: false, support: 'monitor' }, deps)
+    ).rejects.toMatchObject({ name: 'NotFoundError' })
+    expect(getUserMedia).toHaveBeenCalledTimes(1)
+  })
+
+  it('sem microfone: abre só o áudio do sistema', async () => {
+    const { deps, getUserMedia } = setup({ devices: [monitor] })
+    const capture = await startCapture(
+      { micDeviceId: null, systemAudio: true, support: 'monitor', withoutMic: true },
+      deps
+    )
+    expect(capture.tracks).toEqual(['outros'])
+    expect(capture.micLabel).toBeNull()
+    expect(getUserMedia).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['Padrão - Fone de ouvido (WH-1000XM4)', 'Fone de ouvido (WH-1000XM4)'],
+    ['Default - Microphone (Realtek(R) Audio)', 'Microphone (Realtek(R) Audio)'],
+    ['Microfone USB', 'Microfone USB'],
+    ['', null]
+  ])('nome do microfone em uso: %j → %j', async (label, expected) => {
+    const { deps, getUserMedia } = setup()
+    getUserMedia.mockResolvedValueOnce(new FakeStream([new FakeTrack('audio', label)]))
+    const capture = await startCapture(
+      { micDeviceId: null, systemAudio: false, support: 'monitor' },
+      deps
+    )
+    expect(capture.micLabel).toBe(expected)
+    expect(capture.micGroupId).toBeNull() // o sistema não informou
+  })
+
+  it('aparelho do microfone aberto vem do groupId da faixa', async () => {
+    const { deps, getUserMedia } = setup()
+    getUserMedia.mockResolvedValueOnce(new FakeStream([new FakeTrack('audio', 'Fone', 'g-fone')]))
+    const capture = await startCapture(
+      { micDeviceId: null, systemAudio: false, support: 'monitor' },
+      deps
+    )
+    expect(capture.micGroupId).toBe('g-fone')
+  })
+
+  it('sem microfone e sem áudio do sistema: NO_AUDIO e fecha o contexto', async () => {
+    const { deps, context } = setup()
+    await expect(
+      startCapture(
+        { micDeviceId: null, systemAudio: false, support: 'monitor', withoutMic: true },
+        deps
+      )
+    ).rejects.toMatchObject({ code: 'NO_AUDIO' })
     expect(context.closed).toBe(true)
   })
 

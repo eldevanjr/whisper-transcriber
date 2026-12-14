@@ -2,7 +2,7 @@ import { AppError } from '../../../shared/errors'
 import type { LiveCapabilities } from '../../../shared/ipc'
 import type { Track } from '../../../shared/settings'
 import type { PcmBlock } from './chunker'
-import { findMonitor, listInputDevices, type InputDevice } from './devices'
+import { findMonitor, groupOrNull, listInputDevices, type InputDevice } from './devices'
 
 export const WORKLET_NAME = 'pcm-capture'
 
@@ -14,6 +14,10 @@ export type CaptureEvent =
 export interface Capture {
   /** Faixas que de fato estão gravando (o áudio do sistema pode não estar disponível). */
   tracks: Track[]
+  /** Nome do microfone aberto; null sem microfone ou quando o sistema não informa. */
+  micLabel: string | null
+  /** Aparelho do microfone aberto (ver preferredMicGroup); null quando não se sabe. */
+  micGroupId: string | null
   onEvent(callback: (event: CaptureEvent) => void): () => void
   stop(): Promise<void>
 }
@@ -22,12 +26,16 @@ export interface Capture {
 export interface LiveMedia {
   start(options: CaptureOptions): Promise<Capture>
   devices(): Promise<InputDevice[]>
+  /** Um dispositivo de áudio conectou ou desconectou; devolve como parar de ouvir. */
+  onDeviceChange(callback: () => void): () => void
 }
 
 export interface CaptureOptions {
   micDeviceId: string | null
   systemAudio: boolean
   support: LiveCapabilities['systemAudio']
+  /** Sem microfone nenhum no meio da sessão: segue só com o áudio do sistema. */
+  withoutMic?: boolean
 }
 
 interface ContextLike {
@@ -61,9 +69,10 @@ export async function startCapture(options: CaptureOptions, deps: CaptureDeps): 
   const streams = new Map<Track, MediaStream>()
   try {
     await context.audioWorklet.addModule(deps.workletUrl)
-    streams.set('voce', await openMic(deps, options.micDeviceId))
+    if (!options.withoutMic) streams.set('voce', await openMic(deps, options.micDeviceId))
     const system = options.systemAudio ? await openSystem(deps, options.support) : null
     if (system) streams.set('outros', system)
+    if (streams.size === 0) throw new AppError('NO_AUDIO', 'Nenhuma fonte de áudio disponível')
   } catch (error) {
     for (const stream of streams.values()) stopStream(stream)
     await context.close()
@@ -72,12 +81,19 @@ export async function startCapture(options: CaptureOptions, deps: CaptureDeps): 
   return wire(context, streams, deps)
 }
 
+// O OverconstrainedError do Chromium não é DOMException e chega sem mensagem.
+const DEVICE_MISSING: ReadonlySet<unknown> = new Set(['OverconstrainedError', 'NotFoundError'])
+
 async function openMic(deps: CaptureDeps, deviceId: string | null): Promise<MediaStream> {
   try {
     return await deps.media.getUserMedia(audioConstraints(deviceId, MIC_PROCESSING))
   } catch (error) {
     if (error instanceof DOMException && error.name === 'NotAllowedError') {
       throw new AppError('MIC_DENIED', 'Acesso ao microfone negado')
+    }
+    // O microfone salvo não está conectado (fone desligado): abre o padrão do sistema.
+    if (deviceId && DEVICE_MISSING.has((error as { name?: unknown }).name)) {
+      return openMic(deps, null)
     }
     throw error
   }
@@ -105,6 +121,15 @@ async function openSystem(
   }
 }
 
+// O Chromium prefixa o dispositivo padrão do sistema ("Padrão - Fone (X)"): fica só o nome.
+const DEFAULT_PREFIX =
+  /^(default|padrão|predeterminado|communications|comunicações|comunicaciones) - /i
+
+function micName(stream: MediaStream | undefined): string | null {
+  const label = stream?.getAudioTracks()[0]?.label.replace(DEFAULT_PREFIX, '') ?? ''
+  return label || null
+}
+
 function stopStream(stream: MediaStream): void {
   for (const track of stream.getTracks()) track.stop()
 }
@@ -129,6 +154,8 @@ function wire(context: ContextLike, streams: Map<Track, MediaStream>, deps: Capt
   })
   return {
     tracks: [...streams.keys()],
+    micLabel: micName(streams.get('voce')),
+    micGroupId: groupOrNull(streams.get('voce')?.getAudioTracks()[0]?.getSettings().groupId),
     onEvent(callback) {
       listeners.add(callback)
       return () => listeners.delete(callback)

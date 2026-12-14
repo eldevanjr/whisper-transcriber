@@ -54,6 +54,7 @@ describe('Ao vivo — preparar e testar', () => {
       support: 'monitor'
     })
     expect(meter('Você')).toBe(0)
+    expect(screen.getByText('Microfone em uso: Fone (WH-1000XM4)')).toBeInTheDocument()
     act(() => {
       media.last.block('voce', 0, 0.5)
       media.last.block('outros', 0, 0.01)
@@ -382,14 +383,180 @@ describe('Ao vivo — sessão', () => {
     expect(screen.getByRole('button', { name: 'Pausar' })).toBeDisabled()
   })
 
-  it('microfone desconectado: pausa, avisa e reconecta com o dispositivo escolhido', async () => {
-    const { api, media, user } = await startSession()
+  it('microfone desconectado gravando: segue sozinho pelo microfone padrão', async () => {
+    const { api, media } = await startSession()
+    expect(screen.getByText('Microfone em uso: Fone (WH-1000XM4)')).toBeInTheDocument()
+    const lost = media.last
+    media.micLabel = 'Microfone (Realtek(R) Audio)'
+    act(() => {
+      lost.emit({ type: 'device-lost', track: 'voce' })
+    })
+    expect(api.live.pause).toHaveBeenCalled()
+    await waitFor(() => {
+      expect(api.live.resume).toHaveBeenCalled()
+    })
+    expect(lost.stopped).toBe(true)
+    expect(media.start).toHaveBeenLastCalledWith(
+      expect.objectContaining({ micDeviceId: null, withoutMic: false })
+    )
+    expect(api.background.report).toHaveBeenCalledWith({ kind: 'deviceLost', continued: 'mic' })
+    expect(screen.getByText(/continua pelo microfone padrão/)).toBeInTheDocument()
+    expect(screen.getByText('Microfone em uso: Microfone (Realtek(R) Audio)')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    // Os blocos da captura nova voltam a ir ao main.
+    act(() => {
+      media.last.block('voce', 0, 0.5)
+    })
+    expect(api.live.sendAudio).toHaveBeenLastCalledWith('voce', 0, expect.any(Int16Array))
+  })
+
+  const FONE = { id: 'fone', label: 'Fone (WH-1000XM4)', groupId: 'g-fone', monitor: false }
+  const NOTE = {
+    id: 'note',
+    label: 'Microfone (Realtek(R) Audio)',
+    groupId: 'g-note',
+    monitor: false
+  }
+  const defaultIs = (device: typeof FONE) => ({
+    ...device,
+    id: 'default',
+    label: `Padrão - ${device.label}`
+  })
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1200))
+    })
+
+  it('fone volta depois da troca: a gravação volta para ele sozinha', async () => {
+    const { api, media } = await startSession()
+    media.micLabel = NOTE.label
+    media.micGroupId = NOTE.groupId
     act(() => {
       media.last.emit({ type: 'device-lost', track: 'voce' })
     })
+    await waitFor(() => {
+      expect(api.live.resume).toHaveBeenCalledTimes(1)
+    })
+    media.micLabel = FONE.label
+    media.micGroupId = FONE.groupId
+    act(() => {
+      media.changeDevices([defaultIs(FONE), FONE, NOTE])
+    })
+    await waitFor(
+      () => {
+        expect(api.live.resume).toHaveBeenCalledTimes(2)
+      },
+      { timeout: 3000 }
+    )
+    expect(api.live.pause).toHaveBeenCalledTimes(2)
+    expect(media.start).toHaveBeenLastCalledWith({
+      micDeviceId: null,
+      systemAudio: true,
+      support: 'monitor'
+    })
+    expect(screen.getByText('Microfone em uso: Fone (WH-1000XM4)')).toBeInTheDocument()
+    expect(screen.queryByText(/continua pelo microfone padrão/)).not.toBeInTheDocument()
+    expect(api.background.report).toHaveBeenCalledTimes(1) // a volta não notifica como perda
+  })
+
+  it('o aparelho que voltou não abre: segue como perda, até só o áudio do computador', async () => {
+    const { api, media } = await startSession()
+    media.micGroupId = NOTE.groupId
+    act(() => {
+      media.last.emit({ type: 'device-lost', track: 'voce' })
+    })
+    await waitFor(() => {
+      expect(api.live.resume).toHaveBeenCalledTimes(1)
+    })
+    media.micWorks = false
+    act(() => {
+      media.changeDevices([defaultIs(FONE), FONE])
+    })
+    await waitFor(
+      () => {
+        expect(api.background.report).toHaveBeenLastCalledWith({
+          kind: 'deviceLost',
+          continued: 'system'
+        })
+      },
+      { timeout: 3000 }
+    )
+    expect(api.live.resume).toHaveBeenCalledTimes(2)
+  })
+
+  it('o sistema não informa o aparelho do microfone: nada troca sozinho', async () => {
+    const media = new FakeLiveMedia()
+    media.micGroupId = null
+    const { api } = await open({ media })
+    const opened = media.start.mock.calls.length
+    act(() => {
+      media.changeDevices([defaultIs(NOTE), NOTE])
+    })
+    await settle()
+    expect(media.start).toHaveBeenCalledTimes(opened)
+    expect(api.live.pause).not.toHaveBeenCalled()
+  })
+
+  it('aparelho conecta mas o padrão continua o mesmo: nada troca', async () => {
+    const { api, media } = await startSession()
+    const opened = media.start.mock.calls.length
+    act(() => {
+      media.changeDevices([defaultIs(FONE), FONE, NOTE])
+    })
+    await settle()
+    expect(media.start).toHaveBeenCalledTimes(opened)
+    expect(api.live.pause).not.toHaveBeenCalled()
+  })
+
+  it('fora da sessão: vários avisos seguidos reabrem uma vez no padrão novo, sem pausar', async () => {
+    const { api, media } = await open()
+    const opened = media.start.mock.calls.length
+    act(() => {
+      media.changeDevices([defaultIs(NOTE), NOTE])
+      media.changeDevices([defaultIs(NOTE), NOTE, FONE])
+      media.changeDevices([defaultIs(NOTE), NOTE])
+    })
+    await settle()
+    expect(media.start).toHaveBeenCalledTimes(opened + 1)
+    expect(api.live.pause).not.toHaveBeenCalled()
+    expect(api.live.resume).not.toHaveBeenCalled()
+  })
+
+  it('sem microfone nenhum: segue só com o áudio do computador', async () => {
+    const { api, media } = await startSession()
+    media.micWorks = false
+    act(() => {
+      media.last.emit({ type: 'device-lost', track: 'voce' })
+    })
+    await waitFor(() => {
+      expect(api.live.resume).toHaveBeenCalled()
+    })
+    expect(media.start).toHaveBeenLastCalledWith(expect.objectContaining({ withoutMic: true }))
+    expect(media.last.tracks).toEqual(['outros'])
+    expect(api.background.report).toHaveBeenCalledWith({
+      kind: 'deviceLost',
+      continued: 'system'
+    })
+    expect(screen.getByText(/continua só com o áudio do computador/)).toBeInTheDocument()
+    expect(screen.queryByText(/Microfone em uso/)).not.toBeInTheDocument()
+  })
+
+  it('sem microfone e sem áudio do computador: fica em pausa e reconecta com o escolhido', async () => {
+    const { api, media, user } = await startSession()
+    media.micWorks = false
+    media.systemWorks = false
+    act(() => {
+      media.last.emit({ type: 'device-lost', track: 'voce' })
+    })
+    await waitFor(() => {
+      expect(api.background.report).toHaveBeenCalledWith({ kind: 'deviceLost', continued: null })
+    })
     expect(api.live.pause).toHaveBeenCalled()
+    expect(api.live.resume).not.toHaveBeenCalled()
     const alert = screen.getByRole('alert')
     expect(alert).toHaveTextContent('O microfone foi desconectado')
+    media.micWorks = true
+    media.systemWorks = true
     await within(alert).findByRole('option', { name: 'Microfone USB' })
     await user.selectOptions(within(alert).getByLabelText('Microfone'), 'mic1')
     await waitFor(() => {
@@ -398,16 +565,70 @@ describe('Ao vivo — sessão', () => {
     await waitFor(() => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     })
+    expect(api.live.resume).not.toHaveBeenCalled() // retomar fica com a pessoa
   })
 
   it('"Reconectar" reabre o mesmo microfone', async () => {
-    const { media, user } = await startSession()
+    const { api, media, user } = await startSession()
+    media.micWorks = false
+    media.systemWorks = false
     act(() => {
       media.last.emit({ type: 'device-lost', track: 'voce' })
     })
-    await user.click(screen.getByRole('button', { name: 'Reconectar' }))
     await waitFor(() => {
-      expect(media.start).toHaveBeenCalledTimes(2)
+      expect(api.background.report).toHaveBeenCalledWith({ kind: 'deviceLost', continued: null })
+    })
+    const reconnect = screen.getByRole('button', { name: 'Reconectar' })
+    const opened = media.start.mock.calls.length
+    media.micWorks = true
+    await user.click(reconnect)
+    await waitFor(() => {
+      expect(media.start).toHaveBeenCalledTimes(opened + 1)
+    })
+    expect(media.start).toHaveBeenLastCalledWith({
+      micDeviceId: null,
+      systemAudio: true,
+      support: 'monitor'
+    })
+  })
+
+  it('pausou enquanto trocava de microfone: não retoma sozinho', async () => {
+    const { api, media, user } = await startSession()
+    const pending = deferred<null>()
+    const real = media.start.getMockImplementation()!
+    media.start.mockImplementationOnce(async (options) => {
+      await pending.promise
+      return real(options)
+    })
+    act(() => {
+      media.last.emit({ type: 'device-lost', track: 'voce' })
+    })
+    await user.click(screen.getByRole('button', { name: 'Pausar' }))
+    await act(async () => {
+      pending.resolve(null)
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+    expect(api.live.resume).not.toHaveBeenCalled()
+  })
+
+  it('encerrar depois da troca: a captura volta a abrir como configurada', async () => {
+    const { api, media, user } = await startSession()
+    act(() => {
+      media.last.emit({ type: 'device-lost', track: 'voce' })
+    })
+    await waitFor(() => {
+      expect(api.live.resume).toHaveBeenCalled()
+    })
+    await user.click(screen.getByRole('button', { name: 'Encerrar' }))
+    await waitFor(() => {
+      expect(media.start).toHaveBeenLastCalledWith({
+        micDeviceId: null,
+        systemAudio: true,
+        support: 'monitor'
+      })
     })
   })
 

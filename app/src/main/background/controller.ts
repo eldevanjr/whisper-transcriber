@@ -39,6 +39,10 @@ export interface BackgroundDeps {
 const isActive = (state: LiveState): boolean => state === 'recording' || state === 'paused'
 /** Fim de um item da fila: avisa a IA que pediu (cancelado encerra sem aviso). */
 const FINAL: ReadonlySet<string> = new Set(['done', 'failed', 'canceled'])
+const DEVICE_LOST_BODY = {
+  mic: 'background.deviceLostMic',
+  system: 'background.deviceLostSystem'
+} as const
 
 /**
  * O app em segundo plano: bandeja, atalho, badge e notificações a partir do ao vivo. Começar e
@@ -124,7 +128,10 @@ export class BackgroundController {
   report(report: BackgroundReport): void {
     const t = this.deps.translate()
     if (report.kind === 'deviceLost') {
-      this.deps.notify(t('background.deviceLost'), t('background.deviceLostBody'), { kind: 'live' })
+      const body = report.continued
+        ? DEVICE_LOST_BODY[report.continued]
+        : 'background.deviceLostBody'
+      this.deps.notify(t('background.deviceLost'), t(body), { kind: 'live' })
       return
     }
     this.deps.notify(t('background.startFailed'), t(`errors.${report.error.code}`), {

@@ -247,7 +247,7 @@ async function main(): Promise<void> {
   const activityLog = new ActivityLog(paths.mcpActivity)
 
   protocol.handle(MEDIA_SCHEME, createMediaHandler({ history }))
-  applyCsp(session.defaultSession)
+  applyCsp(session.defaultSession, !app.isPackaged)
   // Ao vivo: só microfone (áudio) e a captura usada para o áudio do sistema; o resto é recusado.
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) => {
     const mediaTypes = 'mediaTypes' in details ? details.mediaTypes : undefined

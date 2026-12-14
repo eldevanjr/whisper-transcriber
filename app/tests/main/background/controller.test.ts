@@ -195,10 +195,22 @@ describe('BackgroundController: relatos do renderer, janela e IA', () => {
       'O acesso ao microfone foi negado.',
       { kind: 'live' }
     )
-    controller.report({ kind: 'deviceLost' })
+    controller.report({ kind: 'deviceLost', continued: null })
     expect(deps.notify).toHaveBeenLastCalledWith('Microfone desconectado', 'Gravação em pausa.', {
       kind: 'live'
     })
+    controller.report({ kind: 'deviceLost', continued: 'mic' })
+    expect(deps.notify).toHaveBeenLastCalledWith(
+      'Microfone desconectado',
+      'Gravando pelo microfone padrão do computador.',
+      { kind: 'live' }
+    )
+    controller.report({ kind: 'deviceLost', continued: 'system' })
+    expect(deps.notify).toHaveBeenLastCalledWith(
+      'Microfone desconectado',
+      'Gravando só o áudio do computador.',
+      { kind: 'live' }
+    )
   })
 
   it('1º esconder da janela: aviso uma vez só, com o atalho', async () => {
