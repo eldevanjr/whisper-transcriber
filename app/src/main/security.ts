@@ -1,5 +1,6 @@
 import type { Session, WebContents } from 'electron'
 import { AUTHOR_GITHUB_URL, MIC_PERMISSION_URLS } from '../shared/app-info'
+import { allowDevInlineScripts } from '../shared/csp'
 
 export const CSP = [
   "default-src 'self'",
@@ -73,10 +74,12 @@ export function isAllowedNavigation(url: string, devServerUrl: string | undefine
   return new URL(url).origin === new URL(devServerUrl).origin
 }
 
-export function applyCsp(session: Pick<Session, 'webRequest'>): void {
+/** dev: o cabeçalho vale junto com a meta do index.html e também precisa liberar o preâmbulo. */
+export function applyCsp(session: Pick<Session, 'webRequest'>, dev = false): void {
+  const csp = dev ? allowDevInlineScripts(CSP) : CSP
   session.webRequest.onHeadersReceived((details, callback) => {
     callback({
-      responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [CSP] }
+      responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [csp] }
     })
   })
 }
