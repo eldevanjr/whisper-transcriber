@@ -6,7 +6,8 @@ import type {
   LiveMedia
 } from '../../src/renderer/src/live/capture'
 import type { InputDevice } from '../../src/renderer/src/live/devices'
-import type { Track } from '../../src/shared/settings'
+import { AppError } from '../../src/shared/errors'
+import { TRACKS, type Track } from '../../src/shared/settings'
 
 export class FakeCapture implements Capture {
   stopped = false
@@ -49,13 +50,18 @@ export class FakeLiveMedia implements LiveMedia {
   failure: unknown = null
   /** false: o áudio do sistema foi pedido mas não veio (loopback recusado, sem monitor). */
   systemWorks = true
+  /** false: nenhum microfone abre (o único foi desconectado). */
+  micWorks = true
 
   start = vi.fn((options: CaptureOptions): Promise<Capture> => {
     if (this.failure) return Promise.reject(this.failure)
-    const tracks: Track[] =
-      options.systemAudio && options.support !== 'unavailable' && this.systemWorks
-        ? ['voce', 'outros']
-        : ['voce']
+    const mic = !options.withoutMic
+    if (mic && !this.micWorks) {
+      return Promise.reject(new DOMException('sem microfone', 'NotFoundError'))
+    }
+    const system = options.systemAudio && options.support !== 'unavailable' && this.systemWorks
+    const tracks = TRACKS.filter((track) => (track === 'voce' ? mic : system))
+    if (tracks.length === 0) return Promise.reject(new AppError('NO_AUDIO', 'sem áudio'))
     const capture = new FakeCapture(options, tracks)
     this.captures.push(capture)
     return Promise.resolve(capture)

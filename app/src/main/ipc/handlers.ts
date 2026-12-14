@@ -132,7 +132,7 @@ const ReportSchema = z.discriminatedUnion('kind', [
       detail: z.string().max(20_000).optional()
     })
   }),
-  z.object({ kind: z.literal('deviceLost') })
+  z.object({ kind: z.literal('deviceLost'), continued: z.enum(['mic', 'system']).nullable() })
 ])
 
 type On = <S extends z.ZodType>(

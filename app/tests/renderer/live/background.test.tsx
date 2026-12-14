@@ -141,7 +141,7 @@ describe('ao vivo pela bandeja', () => {
     })
   })
 
-  it('microfone desconectado durante a sessão: relata', async () => {
+  it('microfone desconectado durante a sessão: troca para o padrão e relata', async () => {
     const { api, media } = await ready()
     act(() => {
       api.emitCommand({ action: 'toggle' })
@@ -153,7 +153,7 @@ describe('ao vivo pela bandeja', () => {
       media.last.emit({ type: 'device-lost', track: 'voce' })
     })
     await waitFor(() => {
-      expect(api.background.report).toHaveBeenCalledWith({ kind: 'deviceLost' })
+      expect(api.background.report).toHaveBeenCalledWith({ kind: 'deviceLost', continued: 'mic' })
     })
   })
 })

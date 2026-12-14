@@ -204,6 +204,27 @@ describe('startCapture', () => {
     expect(context.closed).toBe(true)
   })
 
+  it('sem microfone: abre só o áudio do sistema', async () => {
+    const { deps, getUserMedia } = setup({ devices: [monitor] })
+    const capture = await startCapture(
+      { micDeviceId: null, systemAudio: true, support: 'monitor', withoutMic: true },
+      deps
+    )
+    expect(capture.tracks).toEqual(['outros'])
+    expect(getUserMedia).toHaveBeenCalledTimes(1)
+  })
+
+  it('sem microfone e sem áudio do sistema: NO_AUDIO e fecha o contexto', async () => {
+    const { deps, context } = setup()
+    await expect(
+      startCapture(
+        { micDeviceId: null, systemAudio: false, support: 'monitor', withoutMic: true },
+        deps
+      )
+    ).rejects.toMatchObject({ code: 'NO_AUDIO' })
+    expect(context.closed).toBe(true)
+  })
+
   it('dispositivo desconectado avisa device-lost', async () => {
     const { deps, nodes } = setup()
     const capture = await startCapture(

@@ -504,10 +504,14 @@ describe('IPC do segundo plano', () => {
     const { call, services } = setup()
     const failed = { kind: 'startFailed', error: { code: 'MIC_DENIED', message: 'negado' } }
     expect(await call(IPC.backgroundReport, failed)).toEqual(ok(null))
-    expect(await call(IPC.backgroundReport, { kind: 'deviceLost' })).toEqual(ok(null))
+    const lost = { kind: 'deviceLost', continued: 'mic' }
+    expect(await call(IPC.backgroundReport, lost)).toEqual(ok(null))
     expect(services.background.report).toHaveBeenCalledWith(failed)
+    expect(services.background.report).toHaveBeenCalledWith(lost)
     for (const bad of [
       { kind: 'outro' },
+      { kind: 'deviceLost' },
+      { kind: 'deviceLost', continued: 'fone' },
       { kind: 'startFailed', error: { code: 'INEXISTENTE', message: 'x' } },
       { kind: 'startFailed', error: { code: 'MIC_DENIED', message: 'x'.repeat(5001) } }
     ]) {

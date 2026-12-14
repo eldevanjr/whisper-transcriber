@@ -28,6 +28,8 @@ export interface CaptureOptions {
   micDeviceId: string | null
   systemAudio: boolean
   support: LiveCapabilities['systemAudio']
+  /** Sem microfone nenhum no meio da sessão: segue só com o áudio do sistema. */
+  withoutMic?: boolean
 }
 
 interface ContextLike {
@@ -61,9 +63,10 @@ export async function startCapture(options: CaptureOptions, deps: CaptureDeps): 
   const streams = new Map<Track, MediaStream>()
   try {
     await context.audioWorklet.addModule(deps.workletUrl)
-    streams.set('voce', await openMic(deps, options.micDeviceId))
+    if (!options.withoutMic) streams.set('voce', await openMic(deps, options.micDeviceId))
     const system = options.systemAudio ? await openSystem(deps, options.support) : null
     if (system) streams.set('outros', system)
+    if (streams.size === 0) throw new AppError('NO_AUDIO', 'Nenhuma fonte de áudio disponível')
   } catch (error) {
     for (const stream of streams.values()) stopStream(stream)
     await context.close()

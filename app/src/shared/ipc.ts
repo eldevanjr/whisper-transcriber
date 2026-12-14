@@ -111,7 +111,13 @@ export interface BackgroundCommand {
 }
 
 /** Do renderer para o main: o que só ele sabe e vira notificação. */
-export type BackgroundReport = { kind: 'startFailed'; error: ErrorInfo } | { kind: 'deviceLost' }
+export type BackgroundReport =
+  | { kind: 'startFailed'; error: ErrorInfo }
+  /** continued: por onde a gravação seguiu sozinha; null = ficou em pausa. */
+  | { kind: 'deviceLost'; continued: MicFallback | null }
+
+/** Para onde a sessão vai quando o dispositivo cai: microfone padrão ou só o áudio do sistema. */
+export type MicFallback = 'mic' | 'system'
 
 export interface HistoryDetail {
   meta: HistoryMeta
