@@ -398,6 +398,7 @@
     "transcription": "Transcrição",
     "mic": "Microfone",
     "defaultMic": "Padrão do sistema",
+    "micInUse": "Microfone em uso: {{name}}",
     "unnamedMic": "Microfone {{n}}",
     "level": "Nível: {{name}}",
     "systemAudio": "Áudio do computador (Outros)",

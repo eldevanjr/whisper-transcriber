@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { findMonitor, listInputDevices } from '../../../src/renderer/src/live/devices'
+import {
+  findMonitor,
+  listInputDevices,
+  preferredMicGroup
+} from '../../../src/renderer/src/live/devices'
 
 describe('dispositivos de entrada', () => {
   it('lista só entradas de áudio e marca os monitores (áudio do sistema no Linux)', async () => {
@@ -28,5 +32,23 @@ describe('dispositivos de entrada', () => {
         Promise.resolve([{ kind: 'audioinput', deviceId: 'x', label: '' }] as MediaDeviceInfo[])
     })
     expect(devices).toEqual([{ id: 'x', label: '', monitor: false }])
+  })
+})
+
+describe('preferredMicGroup', () => {
+  const fone = { id: 'fone', label: 'Fone', groupId: 'g-fone', monitor: false }
+  const note = { id: 'note', label: 'Notebook', groupId: 'g-note', monitor: false }
+  const def = { id: 'default', label: 'Default - Notebook', groupId: 'g-note', monitor: false }
+  const mon = { id: 'default', label: 'Monitor of X', groupId: 'g-mon', monitor: true }
+
+  it.each([
+    ['escolhido conectado', [def, fone, note], 'fone', 'g-fone'],
+    ['escolhido desconectado: o padrão', [def, note], 'fone', 'g-note'],
+    ['padrão do sistema', [def, fone, note], null, 'g-note'],
+    ['sem "default" na lista: não dá para saber', [fone, note], null, null],
+    ['groupId vazio: não dá para saber', [{ ...def, groupId: '' }], null, null],
+    ['monitor não é microfone', [mon], null, null]
+  ])('%s', (_name, devices, chosen, expected) => {
+    expect(preferredMicGroup(devices, chosen)).toBe(expected)
   })
 })

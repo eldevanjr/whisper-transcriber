@@ -398,6 +398,7 @@
     "transcription": "Transcripción",
     "mic": "Micrófono",
     "defaultMic": "Predeterminado del sistema",
+    "micInUse": "Micrófono en uso: {{name}}",
     "unnamedMic": "Micrófono {{n}}",
     "level": "Nivel: {{name}}",
     "systemAudio": "Audio del equipo (Otros)",

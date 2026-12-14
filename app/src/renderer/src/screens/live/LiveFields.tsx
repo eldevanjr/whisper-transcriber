@@ -1,3 +1,4 @@
+import { Mic } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { SelectField } from '../../components/Fields'
 import { Toggle } from '../../components/Toggle'
@@ -27,6 +28,18 @@ export function MicSelect({ devices }: { devices: InputDevice[] }) {
       ]}
       onChange={(id) => void save({ micDeviceId: id || null })}
     />
+  )
+}
+
+/** O microfone que está de fato gravando (no "Padrão", o nome do dispositivo do sistema). */
+export function MicInUse({ label }: { label: string | null }) {
+  const { t } = useTranslation()
+  if (!label) return null
+  return (
+    <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
+      <Mic aria-hidden size={12} className="shrink-0" />
+      <span className="truncate">{t('live.micInUse', { name: label })}</span>
+    </p>
   )
 }
 

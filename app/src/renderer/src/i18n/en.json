@@ -398,6 +398,7 @@
     "transcription": "Transcription",
     "mic": "Microphone",
     "defaultMic": "System default",
+    "micInUse": "Microphone in use: {{name}}",
     "unnamedMic": "Microphone {{n}}",
     "level": "Level: {{name}}",
     "systemAudio": "Computer audio (Others)",

@@ -11,7 +11,7 @@ import { useLiveSettings } from '../../hooks/useSaveLive'
 import { useApi, useAppStore } from '../../providers'
 import { AudioLanguageField } from '../settings/TranscriptionSection'
 import { LevelMeter } from './LevelMeter'
-import { MicSelect, SystemAudioToggle } from './LiveFields'
+import { MicInUse, MicSelect, SystemAudioToggle } from './LiveFields'
 import { Bubbles } from './LiveSession'
 import { SystemAudioWarning } from './MonitorVolume'
 import { PauseSlider } from './PauseSlider'
@@ -51,6 +51,7 @@ function Sources({ controller, locked }: { controller: LiveController; locked: b
     <SettingsCard title={t('live.sources')}>
       <MicSelect devices={devices} />
       <LevelMeter label={t('live.you')} level={levels.voce} />
+      <MicInUse label={controller.micLabel} />
       <SystemAudioToggle support={support} disabled={locked} />
       {captured && <LevelMeter label={t('live.others')} level={levels.outros} />}
       {wanted && tracks.length > 0 && !captured && (

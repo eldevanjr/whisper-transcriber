@@ -6,17 +6,21 @@ import type { BackgroundCommand, MicFallback } from '../../../shared/ipc'
 import type { Track } from '../../../shared/settings'
 import { errorInfoOf } from '../errors'
 import type { Capture, CaptureEvent } from '../live/capture'
+import { preferredMicGroup } from '../live/devices'
 import { useApi, useAppStore, useAppStoreApi, useLiveMedia } from '../providers'
 import { useGuard } from './useGuard'
 import { useLiveSettings } from './useSaveLive'
 import { useLiveSupport, type SystemAudioSupport } from './useLiveSupport'
 
 const SILENT: Record<Track, number> = { voce: 0, outros: 0 }
+const DEVICE_SETTLE_MS = 1000
 
 export interface LiveController {
   support: SystemAudioSupport | null
   /** Faixas da captura aberta (medidores funcionando); vazio enquanto abre ou se falhou. */
   tracks: Track[]
+  /** Microfone que a captura aberta está usando (muda quando o app troca sozinho). */
+  micLabel: string | null
   levels: Record<Track, number>
   error: ErrorInfo | null
   deviceLost: boolean
@@ -60,6 +64,7 @@ export function useLiveCapture(): LiveController {
   const store = useAppStoreApi()
   const title = useSessionTitle()
   const [tracks, setTracks] = useState<Track[]>([])
+  const [micLabel, setMicLabel] = useState<string | null>(null)
   const [levels, setLevels] = useState(SILENT)
   const [error, setError] = useState<ErrorInfo | null>(null)
   const [deviceLost, setDeviceLost] = useState(false)
@@ -70,7 +75,9 @@ export function useLiveCapture(): LiveController {
   const sending = useRef(false)
   const inSession = useRef(false)
   const deviceLostRef = useRef(false) // espelho do estado: os comandos leem na hora, sem render
-  const recovering = useRef(false) // caiu gravando: retoma sozinho quando a captura nova abrir
+  // Gravando, a captura foi reaberta por perda ou troca de aparelho: retoma quando a nova abrir.
+  const recovering = useRef<'lost' | 'switch' | null>(null)
+  const micGroup = useRef<string | null>(null) // aparelho do microfone aberto agora
   // O microfone abre só com a tela do ao vivo ou durante a sessão (na bandeja fica fechado).
   const needed = view === 'live' || sessionState !== 'idle'
   const armed = useRef(false) // a bandeja pediu para começar assim que a captura abrir
@@ -88,7 +95,7 @@ export function useLiveCapture(): LiveController {
       if (!sending.current) return
       // A pausa faz o main recomeçar a contagem dos blocos, que voltam do zero na captura nova.
       sending.current = false
-      recovering.current = true
+      recovering.current = 'lost'
       void guard(() => api.live.pause())
       setFallback({ to: 'mic', from: live.micDeviceId })
       setAttempt((n) => n + 1) // já estava no padrão e caiu de novo: o estado acima não muda
@@ -107,12 +114,14 @@ export function useLiveCapture(): LiveController {
   })
 
   const onOpened = useEffectEvent((opened: Track[]) => {
-    if (recovering.current) {
-      recovering.current = false
-      if (!inSession.current) return
+    const recovered = recovering.current
+    if (recovered) {
+      recovering.current = null
       sending.current = true
       void guard(() => api.live.resume())
-      void api.background.report({ kind: 'deviceLost', continued: activeFallback })
+      if (recovered === 'lost') {
+        void api.background.report({ kind: 'deviceLost', continued: activeFallback })
+      }
       return
     }
     if (!armed.current) return
@@ -121,12 +130,19 @@ export function useLiveCapture(): LiveController {
   })
 
   const onOpenFailed = useEffectEvent((info: ErrorInfo) => {
-    if (recovering.current) {
+    if (recovering.current === 'switch') {
+      // O aparelho que voltou não abriu: segue como perda (padrão do sistema, depois só o computador).
+      recovering.current = 'lost'
+      setFallback({ to: 'mic', from: live.micDeviceId })
+      setAttempt((n) => n + 1)
+      return
+    }
+    if (recovering.current === 'lost') {
       if (activeFallback === 'mic' && live.systemAudio) {
         setFallback({ to: 'system', from: live.micDeviceId })
         return
       }
-      recovering.current = false
+      recovering.current = null
       void api.background.report({ kind: 'deviceLost', continued: null })
       return
     }
@@ -139,6 +155,7 @@ export function useLiveCapture(): LiveController {
     if (support === null || !needed) return
     let active = true
     let opened: Capture | null = null
+    let unsubscribe: (() => void) | null = null
     const options = activeFallback
       ? {
           micDeviceId: null,
@@ -151,12 +168,15 @@ export function useLiveCapture(): LiveController {
       (started) => {
         if (!active) return void started.stop()
         opened = started
-        started.onEvent(onCaptureEvent)
+        // Desligar ao trocar: um "acabou" atrasado da captura velha não marca a nova como perdida.
+        unsubscribe = started.onEvent(onCaptureEvent)
+        micGroup.current = started.micGroupId
         setError(null)
         setDeviceLost(false)
         deviceLostRef.current = false
         setLevels(SILENT)
         setTracks(started.tracks)
+        setMicLabel(started.micLabel)
         onOpened(started.tracks)
       },
       (failure: unknown) => {
@@ -168,7 +188,10 @@ export function useLiveCapture(): LiveController {
     )
     return () => {
       active = false
+      unsubscribe?.()
+      micGroup.current = null
       setTracks([])
+      setMicLabel(null)
       void opened?.stop()
     }
   }, [
@@ -181,6 +204,34 @@ export function useLiveCapture(): LiveController {
     onCaptureEvent,
     needed
   ])
+
+  // Aparelho conectou ou saiu (o Bluetooth avisa várias vezes seguidas): volta ao microfone certo.
+  const onDevicesChanged = useEffectEvent(async () => {
+    const wanted = preferredMicGroup(await media.devices(), live.micDeviceId)
+    // Já reabrindo (o microfone caiu enquanto a lista vinha): a reabertura pega o certo.
+    if (recovering.current || wanted === null || wanted === micGroup.current) return
+    if (tracks.includes('voce') && micGroup.current === null) return // sem como comparar
+    if (sending.current) {
+      sending.current = false
+      recovering.current = 'switch'
+      void guard(() => api.live.pause())
+    }
+    setFallback(null)
+    setAttempt((n) => n + 1)
+  })
+
+  useEffect(() => {
+    if (!needed) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const off = media.onDeviceChange(() => {
+      clearTimeout(timer)
+      timer = setTimeout(() => void onDevicesChanged(), DEVICE_SETTLE_MS)
+    })
+    return () => {
+      clearTimeout(timer)
+      off()
+    }
+  }, [media, needed])
 
   // Saiu da tela no meio da sessão: encerra (o main finaliza a gravação).
   useEffect(
@@ -204,7 +255,7 @@ export function useLiveCapture(): LiveController {
   const stop = useCallback(async () => {
     sending.current = false
     inSession.current = false
-    recovering.current = false
+    recovering.current = null
     setFallback(null) // a próxima sessão volta ao microfone escolhido
     const result: { meta: HistoryMeta | null } = { meta: null }
     await guard(async () => {
@@ -217,7 +268,7 @@ export function useLiveCapture(): LiveController {
 
   const pause = useCallback(async () => {
     sending.current = false
-    recovering.current = false // pausou enquanto trocava de microfone: não retoma sozinho
+    recovering.current = null // pausou enquanto trocava de microfone: não retoma sozinho
     await guard(() => api.live.pause())
   }, [api, guard])
 
@@ -262,6 +313,7 @@ export function useLiveCapture(): LiveController {
   return {
     support,
     tracks,
+    micLabel,
     levels,
     error,
     deviceLost,

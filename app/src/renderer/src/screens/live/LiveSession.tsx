@@ -9,7 +9,7 @@ import type { LiveController } from '../../hooks/useLiveCapture'
 import { useAppStore } from '../../providers'
 import type { LiveSessionState } from '../../store/app-store'
 import { LevelMeter } from './LevelMeter'
-import { MicSelect } from './LiveFields'
+import { MicInUse, MicSelect } from './LiveFields'
 import { SystemAudioWarning } from './MonitorVolume'
 
 const LAG_WARN_S = 3
@@ -89,6 +89,7 @@ function Header({
         {controller.tracks.map((track) => (
           <LevelMeter key={track} label={t(NAME_KEY[track])} level={controller.levels[track]} />
         ))}
+        <MicInUse label={controller.micLabel} />
       </div>
       {session.state === 'paused' ? (
         <Button

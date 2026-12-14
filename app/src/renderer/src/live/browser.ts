@@ -35,6 +35,12 @@ export function browserCaptureDeps(): CaptureDeps {
 export function browserLiveMedia(): LiveMedia {
   return {
     start: (options) => startCapture(options, browserCaptureDeps()),
-    devices: () => listInputDevices(navigator.mediaDevices)
+    devices: () => listInputDevices(navigator.mediaDevices),
+    onDeviceChange(callback) {
+      navigator.mediaDevices.addEventListener('devicechange', callback)
+      return () => {
+        navigator.mediaDevices.removeEventListener('devicechange', callback)
+      }
+    }
   }
 }
